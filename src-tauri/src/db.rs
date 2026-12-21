@@ -59,11 +59,61 @@ pub struct Database {
     conn: Mutex<Connection>,
 }
 
+const MAX_RESTORE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const CURRENT_SCHEMA_VERSION: i64 = 1;
+
+fn is_forbidden_text_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
+}
+
+fn validate_safe_text(input: &str, field_name: &str, max_len: usize) -> AppResult<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation(format!(
+            "{field_name} cannot be empty."
+        )));
+    }
+    if trimmed.chars().count() > max_len {
+        return Err(AppError::Validation(format!(
+            "{field_name} must be {max_len} characters or fewer."
+        )));
+    }
+    if trimmed.chars().any(is_forbidden_text_char) {
+        return Err(AppError::Validation(format!(
+            "{field_name} contains unsupported control or directional characters."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
 impl Database {
     pub fn open_at(db_path: &Path) -> AppResult<Self> {
         if let Some(parent) = db_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| AppError::Database(format!("Failed to create data directory: {e}")))?;
+        }
+        if db_path.exists() {
+            if let Ok(check_conn) = Connection::open(db_path) {
+                let existing_ver: i64 = check_conn
+                    .query_row("PRAGMA user_version;", [], |row| row.get(0))
+                    .unwrap_or(0);
+                if existing_ver > 0 && existing_ver < CURRENT_SCHEMA_VERSION {
+                    let pre_mig = db_path.with_extension("pre-migration.sqlite");
+                    if let Ok(mut dst) = Connection::open(&pre_mig) {
+                        if let Ok(backup) = rusqlite::backup::Backup::new(&check_conn, &mut dst) {
+                            let _ = backup.run_to_completion(
+                                5,
+                                std::time::Duration::from_millis(20),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
         }
         let conn = Connection::open(db_path)?;
         Self::init(conn)
@@ -221,18 +271,7 @@ impl Database {
     }
 
     fn validate_label(label: &str) -> AppResult<String> {
-        let trimmed = label.trim();
-        if trimmed.is_empty() {
-            return Err(AppError::Validation(
-                "Account name cannot be empty.".to_string(),
-            ));
-        }
-        if trimmed.chars().count() > MAX_LABEL_LEN {
-            return Err(AppError::Validation(format!(
-                "Account name must be {MAX_LABEL_LEN} characters or fewer."
-            )));
-        }
-        Ok(trimmed.to_string())
+        validate_safe_text(label, "Account name", MAX_LABEL_LEN)
     }
 
     fn validate_enabled_provider(provider_id: &str) -> AppResult<()> {
@@ -567,17 +606,7 @@ impl Database {
 
     pub fn add_task(&self, account_id: &str, title: &str) -> AppResult<TaskRecord> {
         let acct_uuid = parse_account_uuid(account_id)?.to_string();
-        let clean_title = title.trim();
-        if clean_title.is_empty() {
-            return Err(AppError::Validation(
-                "Task title cannot be empty.".to_string(),
-            ));
-        }
-        if clean_title.chars().count() > MAX_TASK_TITLE_LEN {
-            return Err(AppError::Validation(format!(
-                "Task title must be {MAX_TASK_TITLE_LEN} characters or fewer."
-            )));
-        }
+        let clean_title = validate_safe_text(title, "Task title", MAX_TASK_TITLE_LEN)?;
 
         let task_id = Uuid::new_v4().to_string();
         let conn = self.lock_conn()?;
@@ -691,10 +720,33 @@ impl Database {
     }
 
     pub fn restore_from(&self, src_path: &Path) -> AppResult<()> {
-        if !src_path.exists() {
-            return Err(AppError::Validation("Backup file not found.".to_string()));
+        let meta = fs::symlink_metadata(src_path)
+            .map_err(|_| AppError::Validation("Backup file not found.".to_string()))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(AppError::Validation(
+                "Backup source must be a regular local file.".to_string(),
+            ));
         }
-        let src = Connection::open(src_path)?;
+        if meta.len() == 0 || meta.len() > MAX_RESTORE_FILE_BYTES {
+            return Err(AppError::Validation(
+                "Backup file size is invalid or exceeds 64 MB limit.".to_string(),
+            ));
+        }
+
+        let src =
+            Connection::open_with_flags(src_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+
+        let integrity: String = src
+            .query_row("PRAGMA integrity_check;", [], |row| row.get(0))
+            .map_err(|_| {
+                AppError::Validation("Backup file failed SQLite integrity check.".to_string())
+            })?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            return Err(AppError::Validation(
+                "Backup database integrity check failed.".to_string(),
+            ));
+        }
+
         // Validate required tables exist before overwriting live database.
         for table in ["accounts", "tasks", "settings"] {
             let ok: bool = src
@@ -709,6 +761,43 @@ impl Database {
                 return Err(AppError::Validation(format!(
                     "Backup file is missing required table '{table}'."
                 )));
+            }
+        }
+
+        // Validate restored account and task payloads before copying into live DB.
+        {
+            let mut stmt = src.prepare("SELECT id, provider_id, label FROM accounts;")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut count = 0usize;
+            for row in rows {
+                let (id, provider_id, label) = row?;
+                count += 1;
+                if count > DESIGN_CAPACITY_CAP as usize {
+                    return Err(AppError::Validation(
+                        "Backup exceeds maximum supported account count.".to_string(),
+                    ));
+                }
+                parse_account_uuid(&id)?;
+                if find_adapter(&provider_id).is_none() {
+                    return Err(AppError::Validation(
+                        "Backup contains an unsupported AI provider.".to_string(),
+                    ));
+                }
+                validate_safe_text(&label, "Account name", MAX_LABEL_LEN)?;
+            }
+        }
+        {
+            let mut stmt = src.prepare("SELECT title FROM tasks;")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let title = row?;
+                validate_safe_text(&title, "Task title", MAX_TASK_TITLE_LEN)?;
             }
         }
 
@@ -1069,6 +1158,27 @@ mod tests {
         let tasks = restored.list_tasks_for_provider("muse").expect("tasks");
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Keep this task");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn rejects_bidi_override_and_corrupt_restore_files() {
+        let db = Database::open_in_memory().expect("open db");
+        assert!(db.add_account("muse", "Admin\u{202E}Fake").is_err());
+
+        let acct = db.add_account("muse", "Safe Account").expect("add");
+        assert!(db.add_task(&acct.id, "Run\u{202E}Evil").is_err());
+
+        let temp_dir = std::env::temp_dir().join(format!("aam-corrupt-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).expect("mkdir");
+        let corrupt = temp_dir.join("corrupt.sqlite");
+        fs::write(&corrupt, b"not a valid sqlite file").expect("write");
+        assert!(db.restore_from(&corrupt).is_err());
+
+        let empty = temp_dir.join("empty.sqlite");
+        fs::write(&empty, b"").expect("write");
+        assert!(db.restore_from(&empty).is_err());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

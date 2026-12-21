@@ -7,7 +7,19 @@ use tauri::{AppHandle, Url};
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
+use crate::providers::find_adapter;
 use crate::security::{ensure_child_path, parse_account_uuid};
+
+const SHARED_AUTH_HOSTS: &[&str] = &[
+    "meta.ai",
+    "meta.com",
+    "facebook.com",
+    "instagram.com",
+    "accounts.google.com",
+    "appleid.apple.com",
+    "challenges.cloudflare.com",
+    "hcaptcha.com",
+];
 
 /// Minimum WebView2 runtime major version supporting named `profile_identifier` profiles.
 pub const MIN_WEBVIEW2_NAMED_PROFILE_MAJOR: u32 = 101;
@@ -24,6 +36,11 @@ pub struct WebView2Info {
 /// Directory containing fallback per-account WebView2 data directories.
 pub fn profiles_root(app_local_data_dir: &Path) -> PathBuf {
     app_local_data_dir.join("profiles")
+}
+
+/// Directory containing Chrome fallback per-account user data directories.
+pub fn chrome_profiles_root(app_local_data_dir: &Path) -> PathBuf {
+    app_local_data_dir.join("chrome-profiles")
 }
 
 /// Deterministic, safe Tauri window label for an account's isolated virtual browser.
@@ -50,13 +67,47 @@ pub fn resolve_isolation_mode(preference: &str, webview2_major: Option<u32>) -> 
     }
 }
 
+fn host_matches_domain(host: &str, allowed_domain: &str) -> bool {
+    host == allowed_domain
+        || host
+            .strip_suffix(allowed_domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
 /// Strict navigation guard for isolated remote browser windows.
-/// Allows only official `https://` navigation (including OAuth/SSO HTTPS redirects)
-/// and `about:blank`. Blocks `file:`, `javascript:`, `data:`, `http:`, etc.
-pub fn is_allowed_navigation_url(url: &Url) -> bool {
+/// Allows only `https://` to verified provider/OAuth domains (or `about:blank`),
+/// rejecting credentials-in-URL, punycode (`xn--`), bare/IP hosts, and unsafe schemes.
+pub fn is_allowed_navigation_url(provider_id: &str, url: &Url) -> bool {
     match url.scheme() {
-        "https" => url.host_str().is_some(),
         "about" => url.as_str() == "about:blank",
+        "https" => {
+            if !url.username().is_empty() || url.password().is_some() {
+                return false;
+            }
+            let Some(host_raw) = url.host_str() else {
+                return false;
+            };
+            let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
+            if host.is_empty()
+                || !host.contains('.')
+                || host.starts_with('[')
+                || host.parse::<std::net::IpAddr>().is_ok()
+            {
+                return false;
+            }
+            if host.split('.').any(|seg| seg.starts_with("xn--")) {
+                return false;
+            }
+
+            let provider_allowed = find_adapter(provider_id)
+                .map(|adapter| adapter.allowed_hosts())
+                .unwrap_or(&[]);
+
+            provider_allowed
+                .iter()
+                .chain(SHARED_AUTH_HOSTS.iter())
+                .any(|allowed| host_matches_domain(&host, allowed))
+        }
         _ => false,
     }
 }
@@ -152,17 +203,15 @@ pub fn get_webview2_info(isolation_preference: &str) -> WebView2Info {
     }
 }
 
-/// Remove a fallback per-account `data_directory` safely and verify it is gone.
-pub fn wipe_fallback_profile_dir(app_local_data_dir: &Path, account_id: &str) -> AppResult<()> {
+fn wipe_scoped_child_dir(root: &Path, account_id: &str, runtime_name: &str) -> AppResult<()> {
     let uuid = parse_account_uuid(account_id)?;
-    let root = profiles_root(app_local_data_dir);
-    let target = ensure_child_path(&root, &uuid.to_string())?;
+    let target = ensure_child_path(root, &uuid.to_string())?;
 
     if !target.exists() {
         return Ok(());
     }
 
-    let canonical_root = fs::canonicalize(&root)
+    let canonical_root = fs::canonicalize(root)
         .map_err(|e| AppError::WipeFailed(format!("Could not verify profile root: {e}")))?;
     let canonical_target = fs::canonicalize(&target)
         .map_err(|e| AppError::WipeFailed(format!("Could not verify profile folder: {e}")))?;
@@ -173,7 +222,7 @@ pub fn wipe_fallback_profile_dir(app_local_data_dir: &Path, account_id: &str) ->
         ));
     }
 
-    // Retry briefly while WebView2 releases Windows file locks asynchronously.
+    // Retry briefly while browser processes release Windows file locks asynchronously.
     let mut last_err: Option<std::io::Error> = None;
     for attempt in 0..6 {
         match fs::remove_dir_all(&canonical_target) {
@@ -192,7 +241,7 @@ pub fn wipe_fallback_profile_dir(app_local_data_dir: &Path, account_id: &str) ->
 
     if let Some(e) = last_err {
         return Err(AppError::WipeFailed(format!(
-            "Close the account's browser window and retry ({e})."
+            "Close the account's {runtime_name} window and retry ({e})."
         )));
     }
 
@@ -203,6 +252,11 @@ pub fn wipe_fallback_profile_dir(app_local_data_dir: &Path, account_id: &str) ->
     }
 
     Ok(())
+}
+
+/// Remove a fallback per-account `data_directory` safely and verify it is gone.
+pub fn wipe_fallback_profile_dir(app_local_data_dir: &Path, account_id: &str) -> AppResult<()> {
+    wipe_scoped_child_dir(&profiles_root(app_local_data_dir), account_id, "WebView2")
 }
 
 /// Remove a Tauri 2.13+ named WebView2 profile with bounded retry and post-delete verification.
@@ -254,7 +308,8 @@ pub async fn wipe_named_profile(app: &AppHandle, uuid: Uuid) -> AppResult<()> {
     Ok(())
 }
 
-/// Complete profile wipe handling both `named_profile` and fallback `data_directory`.
+/// Complete profile wipe handling WebView2 `named_profile`, WebView2 `data_directory`,
+/// and any Chrome fallback directory created for the account.
 pub async fn wipe_account_profile(
     app: &AppHandle,
     app_local_data_dir: &Path,
@@ -263,8 +318,13 @@ pub async fn wipe_account_profile(
 ) -> AppResult<()> {
     let uuid = parse_account_uuid(account_id)?;
 
-    // Always clean any fallback directory if present.
+    // Always clean any fallback WebView2 and Chrome directories if present.
     wipe_fallback_profile_dir(app_local_data_dir, account_id)?;
+    wipe_scoped_child_dir(
+        &chrome_profiles_root(app_local_data_dir),
+        account_id,
+        "Chrome",
+    )?;
 
     if isolation_mode == "named_profile" {
         wipe_named_profile(app, uuid).await?;
@@ -307,28 +367,81 @@ mod tests {
     }
 
     #[test]
-    fn navigation_guard_allows_https_and_blocks_unsafe_schemes() {
+    fn navigation_guard_allows_provider_and_oauth_and_blocks_phishing() {
         assert!(is_allowed_navigation_url(
+            "muse",
             &Url::parse("https://muse.ai").expect("url")
         ));
         assert!(is_allowed_navigation_url(
+            "muse",
+            &Url::parse("https://www.muse.ai/login").expect("url")
+        ));
+        assert!(is_allowed_navigation_url(
+            "muse",
+            &Url::parse("https://auth.meta.com/oauth").expect("url")
+        ));
+        assert!(is_allowed_navigation_url(
+            "muse",
             &Url::parse("https://accounts.google.com/o/oauth2/auth").expect("url")
         ));
         assert!(is_allowed_navigation_url(
+            "muse",
             &Url::parse("about:blank").expect("url")
         ));
 
+        // Arbitrary unrelated HTTPS domains, lookalikes, userinfo, punycode, IPs, and unsafe schemes blocked.
         assert!(!is_allowed_navigation_url(
+            "muse",
+            &Url::parse("https://evil.example.com").expect("url")
+        ));
+        assert!(!is_allowed_navigation_url(
+            "muse",
+            &Url::parse("https://muse.ai.evil.com").expect("url")
+        ));
+        assert!(!is_allowed_navigation_url(
+            "muse",
+            &Url::parse("https://muse.ai@evil.com").expect("url")
+        ));
+        assert!(!is_allowed_navigation_url(
+            "muse",
+            &Url::parse("https://xn--mse-dma.ai").expect("url")
+        ));
+        assert!(!is_allowed_navigation_url(
+            "muse",
+            &Url::parse("https://127.0.0.1:8443").expect("url")
+        ));
+        assert!(!is_allowed_navigation_url(
+            "muse",
             &Url::parse("http://muse.ai").expect("url")
         ));
         assert!(!is_allowed_navigation_url(
+            "muse",
             &Url::parse("file:///C:/Windows/win.ini").expect("url")
         ));
         assert!(!is_allowed_navigation_url(
+            "muse",
             &Url::parse("javascript:alert(1)").expect("url")
         ));
         assert!(!is_allowed_navigation_url(
+            "muse",
             &Url::parse("data:text/html,<h1>x</h1>").expect("url")
         ));
+    }
+
+    #[test]
+    fn chrome_fallback_profile_wipe_deletes_target_and_blocks_traversal() {
+        let base = std::env::temp_dir().join(format!("aam-chrome-wipe-{}", Uuid::new_v4()));
+        let uuid = Uuid::new_v4().to_string();
+        let chrome_dir = chrome_profiles_root(&base).join(&uuid);
+        fs::create_dir_all(&chrome_dir).expect("mkdir");
+        fs::write(chrome_dir.join("Cookies"), b"session").expect("write");
+
+        wipe_scoped_child_dir(&chrome_profiles_root(&base), &uuid, "Chrome").expect("wipe ok");
+        assert!(!chrome_dir.exists());
+        assert!(
+            wipe_scoped_child_dir(&chrome_profiles_root(&base), "../escape", "Chrome").is_err()
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -239,7 +239,8 @@ pub fn ensure_child_path(base_dir: &Path, child_name: &str) -> AppResult<PathBuf
     }
 }
 
-/// Redact common sensitive key-value patterns before any string reaches logs.
+/// Redact common sensitive key-value patterns, query strings, emails, and user home paths
+/// before any string reaches logs.
 pub fn redact_sensitive(input: &str) -> String {
     let lowered = input.to_ascii_lowercase();
     let sensitive_markers = [
@@ -252,11 +253,49 @@ pub fn redact_sensitive(input: &str) -> String {
         "token=",
         "token:",
         "session=",
+        "client_secret=",
+        "secret=",
+        "code=",
     ];
     if sensitive_markers.iter().any(|m| lowered.contains(m)) {
         return "[REDACTED_SENSITIVE_CONTENT]".to_string();
     }
-    input.to_string()
+
+    let tokens: Vec<String> = input.split(' ').map(redact_token).collect();
+    redact_windows_user_path(&tokens.join(" "))
+}
+
+fn redact_token(token: &str) -> String {
+    if token.starts_with("https://") || token.starts_with("http://") {
+        if let Some(q_idx) = token.find('?') {
+            return format!("{}?[REDACTED_QUERY]", &token[..q_idx]);
+        }
+        return token.to_string();
+    }
+    if let Some(at_idx) = token.find('@') {
+        let before = &token[..at_idx];
+        let after = &token[at_idx + 1..];
+        if !before.is_empty() && after.contains('.') && !after.starts_with('@') {
+            return "[REDACTED_EMAIL]".to_string();
+        }
+    }
+    token.to_string()
+}
+
+fn redact_windows_user_path(input: &str) -> String {
+    let mut out = input.to_string();
+    for marker in [":\\Users\\", ":\\users\\"] {
+        if let Some(idx) = out.find(marker) {
+            let after_start = idx + marker.len();
+            if let Some(rel_end) = out[after_start..].find(['\\', '/', ' ']) {
+                let end = after_start + rel_end;
+                out.replace_range(after_start..end, "[REDACTED]");
+            } else if after_start < out.len() {
+                out.replace_range(after_start.., "[REDACTED]");
+            }
+        }
+    }
+    out
 }
 
 /// Encrypt bytes at rest using Windows DPAPI scoped to the current Windows user.
@@ -421,5 +460,25 @@ mod tests {
         // Even the valid key must wait out the cooldown once triggered.
         assert!(lock.verify_and_unlock("HACK-LOCK").is_err());
         assert!(lock.is_locked());
+    }
+
+    #[test]
+    fn redact_sensitive_masks_emails_queries_and_user_paths() {
+        assert_eq!(
+            redact_sensitive("user=alice@example.com signed in"),
+            "[REDACTED_EMAIL] signed in"
+        );
+        assert_eq!(
+            redact_sensitive("nav https://muse.ai/oauth?code=secret123"),
+            "[REDACTED_SENSITIVE_CONTENT]"
+        );
+        assert_eq!(
+            redact_sensitive("nav https://muse.ai/oauth?state=abc123"),
+            "nav https://muse.ai/oauth?[REDACTED_QUERY]"
+        );
+        assert_eq!(
+            redact_sensitive(r"path C:\Users\Admin\AppData\Local\data"),
+            r"path C:\Users\[REDACTED]\AppData\Local\data"
+        );
     }
 }

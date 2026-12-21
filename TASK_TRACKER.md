@@ -1,8 +1,8 @@
 # AI ACCOUNT MANAGER — Task Tracker
 
-> **Current Version:** `v0.5.3` (bump on every phase/fix in `package.json`, `Cargo.toml`, `tauri.conf.json`, `src/lib/version.ts`, and `CHANGELOG.md`)  
-> **Current Phase:** Phase 6 — Full Testing & Security Gate (Initial Audit Complete — awaiting fix approval)  
-> **Next Phase:** Phase 6 Fixes → Phase 7 Release (**NOT STARTED — awaiting approval**)  
+> **Current Version:** `v0.5.4` (bump on every phase/fix in `package.json`, `Cargo.toml`, `tauri.conf.json`, `src/lib/version.ts`, and `CHANGELOG.md`)  
+> **Current Phase:** Phase 6 — Security Fixes Applied & CI Added (Pending CI Run + Installer/Clean-VM Verification)  
+> **Next Phase:** Phase 7 — Windows v1 Release & Public README (**Awaiting final Phase 6 gate**)  
 > **Last Updated:** 2026-12-21
 
 Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / Needs Action
@@ -94,18 +94,18 @@ Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / 
 ---
 
 ## Phase 6 — Full Testing & Security Gate
-- [ ] Set up `.github/workflows/ci.yml`
-- [ ] Pass `cargo audit` (RustSec) — tool not installed locally; pending install / CI
-- [x] Pass `cargo clippy --all-targets -- -D warnings` & `cargo fmt --check` (verified during initial audit)
-- [x] Pass ESLint & `tsc --noEmit` (strict) (verified during initial audit)
-- [x] Pass `npm audit` (no critical/high — `0 vulnerabilities` during initial audit)
-- [ ] Pass static analysis (CodeQL or equivalent)
-- [ ] Pass full unit & integration test suite (16/16 Rust unit tests pass; end-to-end Chrome fallback wipe & live UI isolation re-verification pending fixes)
+- [x] Set up `.github/workflows/ci.yml` (SHA-pinned actions, `npm audit`, `cargo fmt/clippy/test`, `rustsec/audit-check`, `gitleaks`, `CodeQL` when Public)
+- [~] Pass `cargo audit` (RustSec) — wired into `.github/workflows/ci.yml` (`rustsec/audit-check`)
+- [x] Pass `cargo clippy --all-targets -- -D warnings` & `cargo fmt --check` (`0` warnings)
+- [x] Pass ESLint & `tsc --noEmit` (strict) (`0` errors/warnings)
+- [x] Pass `npm audit` (`0 vulnerabilities`)
+- [~] Pass static analysis (CodeQL — wired in CI for Public repository)
+- [x] Pass unit test suite (`22/22` Rust unit tests including phishing URL allowlist, Chrome fallback wipe, Bidi rejection, corrupt restore rejection, and DPAPI/app-lock tests)
 - [ ] Pass clean Windows 10 (no WebView2 preinstalled) installer test
 - [ ] Pass clean Windows 11 installer & portable test
 - [ ] Pass 8 GB RAM performance test (35–50 profiles created, side-by-side + hibernate)
-- [x] Complete initial manual security audit (`SECURITY_AUDIT_REPORT.md` — 4 High / 5 Medium / 3 Low findings identified; awaiting fix approval)
-- [ ] Re-verify manual security review after fixes (CSP, zero IPC on pop-ups, zero secrets in DB/logs)
+- [x] Complete initial manual security audit & apply approved High/Medium security fixes (`SECURITY_AUDIT_REPORT.md`)
+- [~] Re-verify manual security review & Phase 7 updater/signing readiness
 - [ ] **GATE:** Phase 6 report & user approval
 
 ---
@@ -140,3 +140,4 @@ Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / 
 | 2026-12-20 | 4 GB RAM Optimization (`v0.5.3`) | Added official WebView2 `ICoreWebView2_3::TrySuspend` / `Resume` on tab switch/hide, Windows `GlobalMemoryStatusEx` adaptive RAM policy (`4 GB`: 2 warm / 2 min hibernate; `8 GB`: 3 warm / 5 min; `16 GB+`: 5 warm / 15 min), automatic LRU eviction (zero blocking errors on 5+ tabs), `450 MB` free-RAM emergency hibernate monitor (20s tick), and live RAM diagnostics in `SettingsModal`. Zero new crates downloaded; 16/16 tests, clippy/fmt/TS/ESLint clean, `v0.5.3` (`13.67 MB`) built. |
 | 2026-12-21 | Phase 6 Security Audit | Completed full Threat Model audit across Areas A–O (`SECURITY_AUDIT_REPORT.md`, zero code modified). Verified `tsc`/`eslint`/`npm audit`/`cargo test` (16/16)/`clippy`/`fmt`/AppData ACLs/no sourcemaps PASS; identified 4 High release blockers (wildcard HTTPS nav allowlist, `chrome-profiles` not wiped on remove, missing signed updater/Authenticode, missing CI + `cargo-audit`/`cargo-deny`/`gitleaks`/`osv-scanner`/CodeQL) and 5 Medium hardening gaps. |
 | 2026-12-21 | App Lock (`v0.5.4`) | Added startup & manual access lock (`HACK-LOCK` access key) enforced in both React (`LockScreen`, `TitleBar`, `CommandPalette`, disabled `Ctrl+K`/`Ctrl+1..9` while locked) and Rust backend (`AppLockState` with salted SHA-256 constant-time verification, 5-attempt 15s cooldown, `webview.label() == "main"` + unlock gate on all data/browser/backup IPC commands, and Tray `Lock App`). Verified `tsc`, `eslint`, `vite build`, `JS_SECRET_LEAKS=0`, 19/19 Rust unit tests, `clippy`, and `fmt`. |
+| 2026-12-21 | Phase 6 Security Fixes | Fixed approved audit blockers: strict provider/OAuth HTTPS allowlist + userinfo/punycode/IP rejection (`profiles.rs`, `windows.rs`), full `chrome-profiles/<uuid>` wipe on `remove_account`, symlink/size/integrity/row validation on `restore_from` + pre-migration backup (`db.rs`), Unicode Bidi & control char rejection on labels/tasks, expanded log redaction + 2 MB rotation (`security.rs`, `lib.rs`), stripped/LTO `[profile.release]` (`Cargo.toml`, `12.22 MB` exe), removed empty `=ro`, and added SHA-pinned `.github/workflows/ci.yml`. `22/22` Rust tests, `clippy`, `fmt`, `tsc`, `eslint`, and `npm audit` pass. |

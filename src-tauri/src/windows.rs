@@ -538,6 +538,7 @@ impl WindowManager {
                 &app,
                 &main_window,
                 &label,
+                &provider_id,
                 entry_url.clone(),
                 uuid,
                 used_mode,
@@ -557,6 +558,7 @@ impl WindowManager {
                         &app,
                         &main_window,
                         &label,
+                        &provider_id,
                         entry_url,
                         uuid,
                         used_mode,
@@ -720,6 +722,7 @@ fn build_embedded_webview(
     app: &AppHandle,
     main_window: &tauri::Window,
     label: &str,
+    provider_id: &str,
     entry_url: Url,
     uuid: uuid::Uuid,
     mode: &str,
@@ -731,13 +734,15 @@ fn build_embedded_webview(
 ) -> tauri::Result<tauri::Webview> {
     let app_for_popup = app.clone();
     let label_for_popup = label.to_string();
+    let provider_for_nav = provider_id.to_string();
+    let provider_for_popup = provider_id.to_string();
 
-    // Keep HTTPS popups/target="_blank" links inside THIS SAME embedded isolated WebView
+    // Keep allowlisted HTTPS popups/target="_blank" links inside THIS SAME embedded isolated WebView
     // instead of spawning an external Chrome or popup window.
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(entry_url))
-        .on_navigation(is_allowed_navigation_url)
+        .on_navigation(move |url| is_allowed_navigation_url(&provider_for_nav, url))
         .on_new_window(move |url, _features| {
-            if is_allowed_navigation_url(&url) {
+            if is_allowed_navigation_url(&provider_for_popup, &url) {
                 if let Some(wv) = app_for_popup.get_webview(&label_for_popup) {
                     let _ = wv.navigate(url);
                 }

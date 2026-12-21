@@ -8,7 +8,6 @@ pub trait AiProviderAdapter: Send + Sync {
     fn is_enabled(&self) -> bool;
     fn status_label(&self) -> &'static str;
     fn entry_url(&self) -> Option<&'static str>;
-    #[allow(dead_code)]
     fn allowed_hosts(&self) -> &'static [&'static str];
     #[allow(dead_code)]
     fn window_title(&self, account_label: &str) -> String {
@@ -44,7 +43,7 @@ impl AiProviderAdapter for MuseAdapter {
         Some("https://muse.ai")
     }
     fn allowed_hosts(&self) -> &'static [&'static str] {
-        &["muse.ai", "www.muse.ai"]
+        &["muse.ai"]
     }
 }
 

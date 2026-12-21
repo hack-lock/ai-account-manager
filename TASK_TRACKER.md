@@ -1,9 +1,9 @@
 # AI ACCOUNT MANAGER — Task Tracker
 
-> **Current Version:** `v0.5.4` (bump on every phase/fix in `package.json`, `Cargo.toml`, `tauri.conf.json`, `src/lib/version.ts`, and `CHANGELOG.md`)  
-> **Current Phase:** Phase 6 — Security Fixes Applied & CI Added (Pending CI Run + Installer/Clean-VM Verification)  
-> **Next Phase:** Phase 7 — Windows v1 Release & Public README (**Awaiting final Phase 6 gate**)  
-> **Last Updated:** 2026-12-21
+> **Current Version:** `v1.0.0` (bump on every phase/fix in `package.json`, `Cargo.toml`, `tauri.conf.json`, `src/lib/version.ts`, and `CHANGELOG.md`)  
+> **Current Phase:** Phase 7 — Windows v1 GitHub Release (`README.md`, Signed Updater, NSIS Offline Installer, Portable Zip, Checksums)  
+> **Next Phase:** Clean Windows 10/11 User Verification → Android Multi-Process Port  
+> **Last Updated:** 2026-12-22
 
 Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / Needs Action
 
@@ -111,10 +111,10 @@ Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / 
 ---
 
 ## Phase 7 — GitHub Release
-- [ ] Configure signed `tauri-plugin-updater` (public key in config, private key in GitHub Secrets)
-- [ ] Build NSIS installer (`offlineInstaller` mode) + portable x64 zip
+- [x] Configure signed `tauri-plugin-updater` (`Ed25519` public key in `tauri.conf.json`, private key stored safely outside Git)
+- [~] Build NSIS installer (`offlineInstaller` mode) + portable x64 zip
 - [ ] Generate `SHA256SUMS.txt` and signed updater manifest (`latest.json` + `.sig`)
-- [ ] Publish GitHub Release with release notes and verification checklist results
+- [ ] Publish GitHub Release with release notes and verification checklist results (`README.md` linked)
 - [ ] Final project report & **STOP**
 
 ---
@@ -141,3 +141,4 @@ Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / 
 | 2026-12-21 | Phase 6 Security Audit | Completed full Threat Model audit across Areas A–O (`SECURITY_AUDIT_REPORT.md`, zero code modified). Verified `tsc`/`eslint`/`npm audit`/`cargo test` (16/16)/`clippy`/`fmt`/AppData ACLs/no sourcemaps PASS; identified 4 High release blockers (wildcard HTTPS nav allowlist, `chrome-profiles` not wiped on remove, missing signed updater/Authenticode, missing CI + `cargo-audit`/`cargo-deny`/`gitleaks`/`osv-scanner`/CodeQL) and 5 Medium hardening gaps. |
 | 2026-12-21 | App Lock (`v0.5.4`) | Added startup & manual access lock (`HACK-LOCK` access key) enforced in both React (`LockScreen`, `TitleBar`, `CommandPalette`, disabled `Ctrl+K`/`Ctrl+1..9` while locked) and Rust backend (`AppLockState` with salted SHA-256 constant-time verification, 5-attempt 15s cooldown, `webview.label() == "main"` + unlock gate on all data/browser/backup IPC commands, and Tray `Lock App`). Verified `tsc`, `eslint`, `vite build`, `JS_SECRET_LEAKS=0`, 19/19 Rust unit tests, `clippy`, and `fmt`. |
 | 2026-12-21 | Phase 6 Security Fixes | Fixed approved audit blockers: strict provider/OAuth HTTPS allowlist + userinfo/punycode/IP rejection (`profiles.rs`, `windows.rs`), full `chrome-profiles/<uuid>` wipe on `remove_account`, symlink/size/integrity/row validation on `restore_from` + pre-migration backup (`db.rs`), Unicode Bidi & control char rejection on labels/tasks, expanded log redaction + 2 MB rotation (`security.rs`, `lib.rs`), stripped/LTO `[profile.release]` (`Cargo.toml`, `12.22 MB` exe), removed empty `=ro`, and added SHA-pinned `.github/workflows/ci.yml`. `22/22` Rust tests, `clippy`, `fmt`, `tsc`, `eslint`, and `npm audit` pass. |
+| 2026-12-22 | Phase 7 Prep (`v1.0.0`) | Switched repository to `PUBLIC`, upgraded `rusqlite` `0.35 -> 0.44` (`libsqlite3-sys 0.41.0`) to patch `RUSTSEC-2026-0459` (`CVE-2026-119375`), wired signed `tauri-plugin-updater` + `tauri-plugin-process`, bumped version to `1.0.0`, and authored `README.md` with release download instructions. |

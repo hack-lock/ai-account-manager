@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 44" width="220" height="44" role="img" aria-label="AI Account Manager sidebar mark">
+  <g transform="translate(2,2) scale(0.078)">
+    <rect x="20" y="20" width="472" height="472" rx="96" fill="#102542" stroke="#2B466E" stroke-width="18"/>
+    <rect x="108" y="108" width="144" height="176" rx="26" fill="#2563EB"/>
+    <rect x="276" y="108" width="128" height="108" rx="24" fill="#F1F5F9"/>
+    <rect x="276" y="238" width="128" height="46" rx="16" fill="#334E73"/>
+    <rect x="108" y="310" width="296" height="94" rx="26" fill="#0D9488"/>
+    <circle cx="352" cy="357" r="14" fill="#F4F7FB"/>
+  </g>
+  <text x="52" y="21" fill="#F4F7FB" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="700" letter-spacing="0.9">AI ACCOUNT</text>
+  <text x="52" y="35" fill="#2CC4B5" font-family="Segoe UI, system-ui, sans-serif" font-size="10.5" font-weight="600" letter-spacing="2.6">MANAGER</text>
+</svg>

@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+dist/
+dist-ssr/
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local data / databases (never commit runtime data)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log
+
+# Environment & secrets (never commit signing keys or credentials)
+.env
+.env.*
+*.key
+*.pem
+*.sig
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

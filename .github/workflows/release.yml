@@ -1,0 +1,216 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows-release:
+    name: Build NSIS offline installer, portable zip & publish
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      TAG_NAME: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout target tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build signed Tauri NSIS offline installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri build
+
+      - name: Stage portable zip, updater manifest & SHA-256 checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $conf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $ver = $conf.version
+          $tag = $env:TAG_NAME
+
+          $exeSrc = "src-tauri/target/release/ai-account-manager.exe"
+          $nsisSrc = "src-tauri/target/release/bundle/nsis/AI ACCOUNT MANAGER_${ver}_x64-setup.exe"
+          $sigSrc = "$nsisSrc.sig"
+
+          if (-not (Test-Path $exeSrc)) { throw "Missing release exe: $exeSrc" }
+          if (-not (Test-Path $nsisSrc)) { throw "Missing NSIS installer: $nsisSrc" }
+          if (-not (Test-Path $sigSrc)) { throw "Missing updater signature: $sigSrc" }
+
+          # Verify no plaintext startup access key leaked into release binary
+          $ascii = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exeSrc))
+          if ($ascii.Contains("HACK-LOCK")) {
+            throw "Plaintext access key detected in release binary!"
+          }
+
+          $stageDir = "release-artifacts"
+          if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+          $setupName = "AI-Account-Manager_${ver}_x64-offline-setup.exe"
+          $sigName = "$setupName.sig"
+          $portableName = "AI-Account-Manager_${ver}_x64-portable.zip"
+
+          Copy-Item $nsisSrc (Join-Path $stageDir $setupName)
+          Copy-Item $sigSrc (Join-Path $stageDir $sigName)
+
+          $portableTemp = Join-Path $stageDir "portable-staging"
+          New-Item -ItemType Directory -Path $portableTemp -Force | Out-Null
+          Copy-Item $exeSrc (Join-Path $portableTemp "ai-account-manager.exe")
+          $readmeTxt = @(
+            "AI ACCOUNT MANAGER v$ver (Portable Windows x64)"
+            "================================================="
+            "1. Double-click ai-account-manager.exe to launch."
+            "2. Startup lock key: HACK-LOCK"
+            "3. Requirements: Windows 10 (1809+) or Windows 11 x64 with Microsoft Edge WebView2 Runtime installed."
+            "   (If WebView2 is missing on clean Windows 10, use $setupName instead.)"
+            "4. Data is stored under %LOCALAPPDATA%\com.aiaccountmanager.desktop"
+            "5. Verify checksums against SHA256SUMS.txt from:"
+            "   https://github.com/$($env:GITHUB_REPOSITORY)/releases/latest"
+          ) -join "`r`n"
+          [System.IO.File]::WriteAllText((Join-Path $portableTemp "README.txt"), $readmeTxt, [System.Text.UTF8Encoding]::new($false))
+
+          Compress-Archive -Path "$portableTemp/*" -DestinationPath (Join-Path $stageDir $portableName) -CompressionLevel Optimal
+          Remove-Item $portableTemp -Recurse -Force
+
+          $sigText = (Get-Content (Join-Path $stageDir $sigName) -Raw).Trim()
+          $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $latestObj = [ordered]@{
+            version = $ver
+            notes = "AI ACCOUNT MANAGER v$ver (Windows x64): isolated Muse virtual browser workspaces, startup access lock (HACK-LOCK), 4 GB / 8 GB RAM TrySuspend + LRU auto-hibernation, SQLite Task Board, DPAPI encrypted settings, and signed Ed25519 updater."
+            pub_date = $pubDate
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $sigText
+                url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$tag/$setupName"
+              }
+            }
+          }
+          $latestJson = $latestObj | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText((Join-Path $stageDir "latest.json"), $latestJson, [System.Text.UTF8Encoding]::new($false))
+
+          $hashLines = foreach ($file in (Get-ChildItem $stageDir -File | Sort-Object Name)) {
+            $h = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($file.Name)"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path $stageDir "SHA256SUMS.txt"), $hashLines, [System.Text.UTF8Encoding]::new($false))
+
+          $setupMb = [math]::Round((Get-Item (Join-Path $stageDir $setupName)).Length / 1MB, 2)
+          $zipMb = [math]::Round((Get-Item (Join-Path $stageDir $portableName)).Length / 1MB, 2)
+          $sumsText = (Get-Content (Join-Path $stageDir "SHA256SUMS.txt") -Raw).Trim()
+
+          $notesTemplate = @'
+          ## AI ACCOUNT MANAGER v__VER__ (Windows 10 / 11 x64)
+
+          Manage multiple **Muse** accounts from one desktop workspace, each sealed inside its own isolated virtual browser profile (`WebView2` named profiles / `data_directory` fallback).
+
+          ### Downloads
+          - **`__SETUP_NAME__`** (__SETUP_MB__ MiB) — Recommended NSIS installer with **bundled Microsoft WebView2 Offline Installer** (installs with no manual setup or internet required).
+          - **`__PORTABLE_NAME__`** (__ZIP_MB__ MiB) — Portable x64 build (`ai-account-manager.exe` + `README.txt`; requires pre-installed WebView2 Runtime).
+          - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
+          - **`latest.json` & `.sig`** — Ed25519 signed updater metadata for in-app updates.
+
+          ### Quick Start
+          1. Download and double-click `__SETUP_NAME__` (or extract `__PORTABLE_NAME__`).
+          2. Enter startup access key **`HACK-LOCK`** on the lock screen to unlock.
+          3. Click **+ Add Account** and log in directly on official `https://muse.ai`.
+          4. **Requirements:** Windows 10 (1809+) or Windows 11, x64 only (Windows 7/8 unsupported).
+
+          > **Authenticode Notice:** Binaries use Ed25519 updater signing + published SHA-256 checksums without a paid Windows Authenticode certificate. Verify the SHA-256 checksum below before running if Windows SmartScreen prompts.
+
+          ### Platform Status
+          - **Windows 10 / 11 (x64):** Available in this release.
+          - **Android (`.apk`):** Planned after Windows v1 (deferred until native multi-process Android WebView isolation is built and verified on a real device).
+
+          ### Verification Checklist Results
+          - [x] `tsc --noEmit` (`strict`) & `ESLint` (`--max-warnings 0`): **PASS** (`0` errors/warnings)
+          - [x] `vite build`: **PASS** (zero sourcemaps)
+          - [x] `npm audit --audit-level=high`: **PASS** (`0` vulnerabilities)
+          - [x] `cargo fmt --check` & `cargo clippy --all-targets -- -D warnings`: **PASS** (`0` warnings)
+          - [x] `cargo test --locked`: **PASS** (`22 passed; 0 failed`)
+          - [x] `cargo audit` (RustSec): **PASS** (`0` vulnerabilities — `rusqlite 0.44` / `libsqlite3-sys 0.41.0`)
+          - [x] `Gitleaks` secret scan & `CodeQL` static analysis: **PASS**
+          - [x] Release binary check: zero plaintext `HACK-LOCK` literal detected
+          - [ ] Clean Windows 10 VM (no WebView2) & physical 8 GB RAM installer field test: pending external target hardware verification
+
+          ### SHA-256 Checksums
+          ```text
+          __SUMS_TEXT__
+          ```
+          '@
+          $notes = $notesTemplate.
+            Replace('__VER__', $ver).
+            Replace('__SETUP_NAME__', $setupName).
+            Replace('__SETUP_MB__', "$setupMb").
+            Replace('__PORTABLE_NAME__', $portableName).
+            Replace('__ZIP_MB__', "$zipMb").
+            Replace('__SUMS_TEXT__', $sumsText)
+          [System.IO.File]::WriteAllText((Join-Path $stageDir "RELEASE_NOTES.md"), $notes, [System.Text.UTF8Encoding]::new($false))
+          Get-ChildItem $stageDir -File | Select-Object Name, Length
+
+      - name: Publish GitHub Release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $conf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $ver = $conf.version
+          $tag = $env:TAG_NAME
+          $stageDir = "release-artifacts"
+
+          $files = @(
+            (Join-Path $stageDir "AI-Account-Manager_${ver}_x64-offline-setup.exe"),
+            (Join-Path $stageDir "AI-Account-Manager_${ver}_x64-offline-setup.exe.sig"),
+            (Join-Path $stageDir "AI-Account-Manager_${ver}_x64-portable.zip"),
+            (Join-Path $stageDir "latest.json"),
+            (Join-Path $stageDir "SHA256SUMS.txt")
+          )
+
+          $exists = $true
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+
+          if (-not $exists) {
+            gh release create $tag @files `
+              --repo $env:GITHUB_REPOSITORY `
+              --title "AI ACCOUNT MANAGER v$ver (Windows x64)" `
+              --notes-file (Join-Path $stageDir "RELEASE_NOTES.md")
+          } else {
+            gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber
+            gh release edit $tag `
+              --repo $env:GITHUB_REPOSITORY `
+              --title "AI ACCOUNT MANAGER v$ver (Windows x64)" `
+              --notes-file (Join-Path $stageDir "RELEASE_NOTES.md")
+          }

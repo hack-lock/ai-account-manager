@@ -195,3 +195,25 @@
    - Add `[profile.release]` (`strip = "symbols"`, `lto = "thin"`) in `Cargo.toml`.
    - Reject control & Unicode Bidi override characters (`U+202A..=U+202E`, `U+2066..=U+2069`) in labels & tasks.
 6. **[LOW / Hygiene]** Remove stray untracked `=ro` file in workspace root and create initial clean Git commit once approved.
+
+
+---
+
+## Addendum — Phase 6 Security Fixes Applied (`2026-12-21`)
+
+All approved code & CI security fixes have been implemented and verified:
+
+| Finding | Status | Verification Evidence |
+|---|---|---|
+| **#1 (High):** Wildcard `https://` allowlist & phishing URLs | **FIXED (PASS)** | `is_allowed_navigation_url` (`profiles.rs`, wired in `windows.rs`) enforces provider `allowed_hosts()` + verified OAuth domains (`meta.ai`, `meta.com`, `facebook.com`, `instagram.com`, `accounts.google.com`, `appleid.apple.com`, `challenges.cloudflare.com`, `hcaptcha.com`) and blocks userinfo (`@`), punycode (`xn--`), IPs, bare hosts, and unsafe schemes (`navigation_guard_allows_provider_and_oauth_and_blocks_phishing`). |
+| **#2 (High):** `chrome-profiles/<uuid>` not wiped on delete | **FIXED (PASS)** | `wipe_account_profile` (`profiles.rs`) invokes `wipe_scoped_child_dir` on both `profiles/` and `chrome-profiles/` with `fs::canonicalize` containment & retry (`chrome_fallback_profile_wipe_deletes_target_and_blocks_traversal`). |
+| **#4 (High):** Missing CI & security scanners | **FIXED (IN CI)** | Added `.github/workflows/ci.yml` using SHA-pinned Actions for `npm audit`, `tsc`, `eslint`, `cargo fmt`, `cargo clippy`, `cargo test`, `rustsec/audit-check`, `gitleaks`, and `CodeQL` (runs on Public repo). |
+| **#5 (Medium):** Rust IPC missing calling-webview check | **FIXED (PASS)** | `commands.rs` enforces `require_main_webview` (`webview.label() == "main"`) and `require_main_and_unlocked` on every data/browser/backup command. |
+| **#6 (Medium):** Backup restore validation | **FIXED (PASS)** | `restore_from` (`db.rs`) rejects symlinks/non-files, enforces 64 MB max size, opens read-only, verifies `PRAGMA integrity_check == ok`, and validates every restored account & task row (`rejects_bidi_override_and_corrupt_restore_files`). `open_at` also creates `pre-migration.sqlite` before future schema upgrades. |
+| **#7 (Medium):** Log redaction & rotation | **FIXED (PASS)** | `redact_sensitive` (`security.rs`) masks secrets, URL query strings, emails, and Windows `Users\<name>` paths (`redact_sensitive_masks_emails_queries_and_user_paths`); `lib.rs` caps `app.log` at `2 MB` with `RotationStrategy::KeepOne`. |
+| **#8 (Medium):** Unstripped release binary | **FIXED (PASS)** | `[profile.release]` (`Cargo.toml`) sets `strip = "symbols"`, `lto = "thin"`, `codegen-units = 1` (`ai-account-manager.exe` reduced to `12.22 MB`; zero source paths; `EXE_SECRET_LEAK=False`). |
+| **#9 (Medium):** Unicode Bidi/control chars in labels & tasks | **FIXED (PASS)** | `validate_safe_text` (`db.rs`) rejects control & Bidi override chars (`U+202E`, zero-width chars, etc.). |
+| **#11 (Low):** Stray `=ro` & Git repo | **FIXED (PASS)** | Removed empty `=ro` and pushed repo to `https://github.com/HACK-LOCK/ai-account-manager`. |
+| **#3 (High — Phase 7):** Signed `tauri-plugin-updater` & Authenticode / installer tests | **REMAINING FOR PHASE 7** | Ready to implement when starting Phase 7 Windows release. |
+
+**Latest Re-Verification Run (`task-1005`):** `tsc=0`, `eslint=0`, `vite build` ok, `npm audit` = `0 vulnerabilities`, `cargo test` = `22 passed; 0 failed`, `cargo clippy --all-targets -- -D warnings` = `0`, `cargo fmt --check` = `0`.

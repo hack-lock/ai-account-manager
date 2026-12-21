@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Webview};
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::db::{AccountRecord, Database, TaskRecord, TierInfo};
 use crate::diagnostics::{
@@ -591,4 +592,74 @@ pub fn get_system_memory_info(
 ) -> Result<MemoryPolicy, IpcError> {
     require_main_and_unlocked(&webview, &state)?;
     Ok(current_memory_policy())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckInfo {
+    pub available: bool,
+    pub current_version: String,
+    pub version: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[tauri::command]
+pub async fn check_for_app_update(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, AppState>,
+) -> Result<UpdateCheckInfo, IpcError> {
+    require_main_and_unlocked(&webview, &state)?;
+    let updater = app
+        .updater()
+        .map_err(|e| IpcError::from(AppError::Internal(format!("Updater init failed: {e}"))))?;
+    match updater.check().await {
+        Ok(Some(update)) => Ok(UpdateCheckInfo {
+            available: true,
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
+            version: Some(update.version),
+            notes: update.body,
+        }),
+        Ok(None) => Ok(UpdateCheckInfo {
+            available: false,
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
+            version: None,
+            notes: None,
+        }),
+        Err(e) => Err(IpcError::from(AppError::Validation(format!(
+            "Could not check for updates: {e}"
+        )))),
+    }
+}
+
+#[tauri::command]
+pub async fn install_app_update(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, AppState>,
+) -> Result<bool, IpcError> {
+    require_main_and_unlocked(&webview, &state)?;
+    let updater = app
+        .updater()
+        .map_err(|e| IpcError::from(AppError::Internal(format!("Updater init failed: {e}"))))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| IpcError::from(AppError::Validation(format!("Update check failed: {e}"))))?
+    else {
+        return Ok(false);
+    };
+
+    state.window_manager.hibernate_all(&app);
+    let target_version = update.version.clone();
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| {
+            IpcError::from(AppError::Validation(format!(
+                "Signed update verification or install failed: {e}"
+            )))
+        })?;
+    log::info!("Signed update installed version={target_version}; restarting application");
+    app.restart();
 }

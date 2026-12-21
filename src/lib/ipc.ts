@@ -72,6 +72,13 @@ export interface MemoryPolicyDto {
   recommendedHibernateMinutes: number;
 }
 
+export interface UpdateCheckDto {
+  available: boolean;
+  currentVersion: string;
+  version: string | null;
+  notes: string | null;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -203,4 +210,8 @@ export const ipc = {
     invoke<ChromeLaunchDto>("open_account_in_chrome_fallback", { id }),
 
   getSystemMemoryInfo: () => invoke<MemoryPolicyDto>("get_system_memory_info"),
+
+  checkForAppUpdate: () => invoke<UpdateCheckDto>("check_for_app_update"),
+
+  installAppUpdate: () => invoke<boolean>("install_app_update"),
 };

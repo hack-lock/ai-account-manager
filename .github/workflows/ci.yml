@@ -50,10 +50,11 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test --locked
-      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
-          working-directory: src-tauri
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-audit
+      - working-directory: src-tauri
+        run: cargo audit
 
   secret-scan:
     name: Gitleaks secret scan

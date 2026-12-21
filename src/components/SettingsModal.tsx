@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Database,
   Download,
+  RefreshCw,
   ShieldCheck,
   Upload,
   X,
@@ -13,6 +14,7 @@ import {
   ipc,
   isTauriRuntime,
   type MemoryPolicyDto,
+  type UpdateCheckDto,
   type WebView2InfoDto,
 } from "../lib/ipc";
 import { APP_VERSION } from "../lib/version";
@@ -39,6 +41,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [wv2Info, setWv2Info] = useState<WebView2InfoDto | null>(null);
   const [memInfo, setMemInfo] = useState<MemoryPolicyDto | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckDto | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     kind: "ok" | "err";
     text: string;
@@ -113,6 +116,41 @@ export function SettingsModal({
     } catch (err) {
       setStatusMessage({ kind: "err", text: extractIpcMessage(err) });
     } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      setIsBusy(true);
+      const info = await ipc.checkForAppUpdate();
+      setUpdateInfo(info);
+      if (info.available && info.version) {
+        setStatusMessage({
+          kind: "ok",
+          text: `Signed update v${info.version} is available.`,
+        });
+      } else {
+        setStatusMessage({
+          kind: "ok",
+          text: `You are running the latest version (v${info.currentVersion}).`,
+        });
+      }
+    } catch (err) {
+      setStatusMessage({ kind: "err", text: extractIpcMessage(err) });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      setIsBusy(true);
+      await ipc.installAppUpdate();
+    } catch (err) {
+      setStatusMessage({ kind: "err", text: extractIpcMessage(err) });
       setIsBusy(false);
     }
   };
@@ -343,6 +381,50 @@ export function SettingsModal({
               Hidden tabs auto-suspend via WebView2 TrySuspend; older tabs
               auto-hibernate (LRU) so 5+ accounts run smoothly even on 4 GB RAM.
             </p>
+          </div>
+
+          {/* Signed App Updates (GitHub Releases) */}
+          <div
+            className="rounded-[var(--radius-md)] border p-3"
+            style={{
+              borderColor: "var(--color-border)",
+              backgroundColor: "var(--color-surface-inset)",
+            }}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div
+                className="flex items-center gap-2 text-[12px] font-semibold"
+                style={{ color: "var(--color-text-primary)" }}
+              >
+                <RefreshCw
+                  className="h-4 w-4"
+                  style={{ color: "var(--color-accent-text)" }}
+                />
+                <span>Signed Updates (v{APP_VERSION})</span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isBusy || !isTauriRuntime()}
+                onClick={() => void handleCheckUpdate()}
+                className="btn-secondary h-8 px-3 text-[12px]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Check for Updates
+              </button>
+              {updateInfo?.available && updateInfo.version && (
+                <button
+                  type="button"
+                  disabled={isBusy || !isTauriRuntime()}
+                  onClick={() => void handleInstallUpdate()}
+                  className="btn-primary h-8 px-3 text-[12px]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Install v{updateInfo.version} &amp; Restart
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Backup / Restore */}

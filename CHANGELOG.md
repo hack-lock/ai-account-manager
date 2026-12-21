@@ -7,6 +7,23 @@ This project follows Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
 ---
 
+## [1.0.0] — 2026-12-22 (Phase 6 Fixes + Phase 7 Windows v1 Release)
+### Security & Verification
+- **Strict URL Allowlist & Phishing Guard (`profiles.rs`, `windows.rs`):** Restricted embedded WebView2 navigations and `on_new_window` popups to verified HTTPS domains (`muse.ai` plus official OAuth hosts `meta.ai`, `meta.com`, `facebook.com`, `instagram.com`, `accounts.google.com`, `appleid.apple.com`, `challenges.cloudflare.com`, `hcaptcha.com`) and `about:blank`; rejects credentials-in-URL (`user@host`), punycode (`xn--`), bare/IP literal hosts, and unsafe schemes.
+- **Complete Account Deletion Wipe (`profiles.rs`):** `remove_account` now wipes `chrome-profiles/<uuid>` alongside `profiles/<uuid>` fallback directories and WebView2 named profiles with `fs::canonicalize` path confinement.
+- **Database Restore, Label & Log Hardening (`db.rs`, `security.rs`, `lib.rs`):** `restore_from` rejects symlinks/non-regular files, caps backup size at `64 MB`, verifies `PRAGMA integrity_check == ok`, and validates all restored account & task rows; `open_at` creates a pre-migration backup on upgrades; account labels and task titles reject control and Unicode Bidi override characters; log redaction masks emails, URL query strings, and `Users\<name>` paths with a `2 MB` log rotation cap.
+- **IPC Defense-in-Depth & Release Hardening (`commands.rs`, `Cargo.toml`):** Enforced `webview.label() == "main"` + unlock gate on every data/browser/backup/update command; enabled `[profile.release]` `strip = "symbols"`, `lto = "thin"`, `codegen-units = 1`.
+- **Signed Auto-Updater (`tauri-plugin-updater`, `tauri-plugin-process`, `SettingsModal.tsx`):** Configured Ed25519 signature verification pinned to GitHub Releases `latest.json` (`check_for_app_update` / `install_app_update`) with private signing key stored exclusively outside the repository.
+- **CI Pipeline (`.github/workflows/ci.yml`):** Added SHA-pinned GitHub Actions workflow covering `tsc`, `eslint`, `vite build`, `npm audit`, `cargo fmt`, `cargo clippy`, `cargo test`, `cargo-audit`, `gitleaks`, and `CodeQL`.
+
+---
+
+## [0.5.4] — 2026-12-21
+### Added
+- **Startup & Manual Access Lock (`HACK-LOCK`):** Application boots locked (`LockScreen.tsx`, `AppLockState` in `security.rs`) using salted SHA-256 constant-time digest verification (zero plaintext key embedded in bundle/binary), a 15s cooldown after 5 wrong attempts, `Ctrl+L` / TitleBar / Tray **Lock App** action, and full Rust IPC blocking while locked.
+
+---
+
 ## [0.5.3] — 2026-12-20
 ### Optimized (4 GB RAM / 5+ Tab Support)
 - **WebView2 `TrySuspend` / `Resume` (`windows.rs`):** Hidden tabs immediately suspend via official `ICoreWebView2_3::TrySuspend` (freezing JS/timers and slashing renderer RAM while keeping DOM/login warm) and wake instantaneously via `Resume()` on switch.

@@ -1,7 +1,7 @@
 {
   "name": "ai-account-manager",
   "private": true,
-  "version": "0.5.4",
+  "version": "1.0.0",
   "description": "Manage multiple Muse accounts with isolated virtual browser windows.",
   "type": "module",
   "scripts": {

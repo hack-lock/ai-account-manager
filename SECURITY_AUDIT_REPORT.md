@@ -217,3 +217,12 @@ All approved code & CI security fixes have been implemented and verified:
 | **#3 (High — Phase 7):** Signed `tauri-plugin-updater` & Authenticode / installer tests | **REMAINING FOR PHASE 7** | Ready to implement when starting Phase 7 Windows release. |
 
 **Latest Re-Verification Run (`task-1005`):** `tsc=0`, `eslint=0`, `vite build` ok, `npm audit` = `0 vulnerabilities`, `cargo test` = `22 passed; 0 failed`, `cargo clippy --all-targets -- -D warnings` = `0`, `cargo fmt --check` = `0`.
+
+---
+
+## Addendum 2 — Phase 7 Signed Updater & Key-Management Policy (`2026-12-22`)
+
+- **Signed Updater:** Integrated `tauri-plugin-updater` (`2.14.1`) + `tauri-plugin-process` (`2.4.0`) with Ed25519 public key embedded in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) and updates constrained to `https://github.com/hack-lock/ai-account-manager/releases/latest/download/latest.json`.
+- **Private Key Handling:** Signing key generated outside the repository at `%USERPROFILE%\.tauri\ai-account-manager.key` (never committed to Git; stored only in local user storage / GitHub Actions Secrets `TAURI_SIGNING_PRIVATE_KEY` for release CI).
+- **Rotation & Revocation Plan:** If the signing key is ever suspected compromised: (1) revoke/yank affected release assets on GitHub Releases, (2) generate a fresh Ed25519 keypair, (3) ship a release signed by the new key with manual download instructions and updated SHA-256 checksums, and (4) rotate GitHub Secrets immediately.
+- **Authenticode Code Signing Disclosure:** No paid Windows Authenticode EV/OV certificate is attached to v1.0.0 binaries; Windows SmartScreen may warn on first download, so users should verify the published `SHA256SUMS.txt` hash before executing.

@@ -117,6 +117,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let local_data_dir = app.path().app_local_data_dir()?;
             let db_path = local_data_dir.join("data").join("manager.sqlite");
@@ -171,6 +173,8 @@ pub fn run() {
             commands::is_chrome_available,
             commands::open_account_in_chrome_fallback,
             commands::get_system_memory_info,
+            commands::check_for_app_update,
+            commands::install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI ACCOUNT MANAGER");

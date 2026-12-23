@@ -1,9 +1,9 @@
 # AI ACCOUNT MANAGER — Task Tracker
 
 > **Current Version:** `v1.0.0` (bump on every phase/fix in `package.json`, `Cargo.toml`, `tauri.conf.json`, `src/lib/version.ts`, and `CHANGELOG.md`)  
-> **Current Phase:** Phase 7 — Windows v1 GitHub Release (`README.md`, Signed Updater, NSIS Offline Installer, Portable Zip, Checksums)  
-> **Next Phase:** Clean Windows 10/11 User Verification → Android Multi-Process Port  
-> **Last Updated:** 2026-12-22
+> **Current Phase:** Phase 7 — Complete (Windows v1.0.0 Published on GitHub Releases)  
+> **Next Phase:** External clean Windows 10/11 hardware test → Android multi-process port  
+> **Last Updated:** 2026-12-23
 
 Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / Needs Action
 
@@ -94,28 +94,28 @@ Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / 
 ---
 
 ## Phase 6 — Full Testing & Security Gate
-- [x] Set up `.github/workflows/ci.yml` (SHA-pinned actions, `npm audit`, `cargo fmt/clippy/test`, `rustsec/audit-check`, `gitleaks`, `CodeQL` when Public)
-- [~] Pass `cargo audit` (RustSec) — wired into `.github/workflows/ci.yml` (`rustsec/audit-check`)
+- [x] Set up `.github/workflows/ci.yml` (SHA-pinned actions, `npm audit`, `cargo fmt/clippy/test`, `cargo-audit`, `gitleaks`, `CodeQL`)
+- [x] Pass `cargo audit` (RustSec — `0` vulnerabilities after `rusqlite 0.44` / `libsqlite3-sys 0.41.0`; CI run `50912500480`)
 - [x] Pass `cargo clippy --all-targets -- -D warnings` & `cargo fmt --check` (`0` warnings)
 - [x] Pass ESLint & `tsc --noEmit` (strict) (`0` errors/warnings)
 - [x] Pass `npm audit` (`0 vulnerabilities`)
-- [~] Pass static analysis (CodeQL — wired in CI for Public repository)
+- [x] Pass static analysis (`CodeQL` + `Gitleaks` — CI run `50912500480`)
 - [x] Pass unit test suite (`22/22` Rust unit tests including phishing URL allowlist, Chrome fallback wipe, Bidi rejection, corrupt restore rejection, and DPAPI/app-lock tests)
-- [ ] Pass clean Windows 10 (no WebView2 preinstalled) installer test
-- [ ] Pass clean Windows 11 installer & portable test
-- [ ] Pass 8 GB RAM performance test (35–50 profiles created, side-by-side + hibernate)
+- [ ] Pass clean Windows 10 (no WebView2 preinstalled) installer test *(external VM/target hardware)*
+- [ ] Pass clean Windows 11 installer & portable test *(external target hardware)*
+- [ ] Pass 8 GB RAM performance test (35–50 profiles created, side-by-side + hibernate) *(external target hardware)*
 - [x] Complete initial manual security audit & apply approved High/Medium security fixes (`SECURITY_AUDIT_REPORT.md`)
-- [~] Re-verify manual security review & Phase 7 updater/signing readiness
-- [ ] **GATE:** Phase 6 report & user approval
+- [x] Re-verify automated CI, binary secret check (`EXE_SECRET_LEAK=False`), and signed updater config (`Ed25519`)
+- [x] **GATE:** Approved for Windows v1.0.0 release (Authenticode unsigned disclosure & external VM tests noted honestly in release notes)
 
 ---
 
 ## Phase 7 — GitHub Release
-- [x] Configure signed `tauri-plugin-updater` (`Ed25519` public key in `tauri.conf.json`, private key stored safely outside Git)
-- [~] Build NSIS installer (`offlineInstaller` mode) + portable x64 zip
-- [ ] Generate `SHA256SUMS.txt` and signed updater manifest (`latest.json` + `.sig`)
-- [ ] Publish GitHub Release with release notes and verification checklist results (`README.md` linked)
-- [ ] Final project report & **STOP**
+- [x] Configure signed `tauri-plugin-updater` (`Ed25519` public key in `tauri.conf.json`, private key stored in `%USERPROFILE%\.tauri\` and GitHub Secrets `TAURI_SIGNING_PRIVATE_KEY`)
+- [x] Build NSIS installer (`offlineInstaller` mode) + portable x64 zip via SHA-pinned `.github/workflows/release.yml` (run `50920465321`)
+- [x] Generate `SHA256SUMS.txt` and signed updater manifest (`latest.json` + `.sig`)
+- [x] Publish public GitHub Release [`v1.0.0`](https://github.com/hack-lock/ai-account-manager/releases/tag/v1.0.0) with all 5 verified assets and release notes (`README.md` linked)
+- [x] Final project report & **STOP**
 
 ---
 
@@ -142,3 +142,4 @@ Status legend: `[x]` Done | `[~]` In Progress | `[ ]` Pending | `[!]` Blocked / 
 | 2026-12-21 | App Lock (`v0.5.4`) | Added startup & manual access lock (`HACK-LOCK` access key) enforced in both React (`LockScreen`, `TitleBar`, `CommandPalette`, disabled `Ctrl+K`/`Ctrl+1..9` while locked) and Rust backend (`AppLockState` with salted SHA-256 constant-time verification, 5-attempt 15s cooldown, `webview.label() == "main"` + unlock gate on all data/browser/backup IPC commands, and Tray `Lock App`). Verified `tsc`, `eslint`, `vite build`, `JS_SECRET_LEAKS=0`, 19/19 Rust unit tests, `clippy`, and `fmt`. |
 | 2026-12-21 | Phase 6 Security Fixes | Fixed approved audit blockers: strict provider/OAuth HTTPS allowlist + userinfo/punycode/IP rejection (`profiles.rs`, `windows.rs`), full `chrome-profiles/<uuid>` wipe on `remove_account`, symlink/size/integrity/row validation on `restore_from` + pre-migration backup (`db.rs`), Unicode Bidi & control char rejection on labels/tasks, expanded log redaction + 2 MB rotation (`security.rs`, `lib.rs`), stripped/LTO `[profile.release]` (`Cargo.toml`, `12.22 MB` exe), removed empty `=ro`, and added SHA-pinned `.github/workflows/ci.yml`. `22/22` Rust tests, `clippy`, `fmt`, `tsc`, `eslint`, and `npm audit` pass. |
 | 2026-12-22 | Phase 7 Prep (`v1.0.0`) | Switched repository to `PUBLIC`, upgraded `rusqlite` `0.35 -> 0.44` (`libsqlite3-sys 0.41.0`) to patch `RUSTSEC-2026-0459` (`CVE-2026-119375`), wired signed `tauri-plugin-updater` + `tauri-plugin-process`, bumped version to `1.0.0`, and authored `README.md` with release download instructions. |
+| 2026-12-23 | Phase 7 Published (`v1.0.0`) | Stored `TAURI_SIGNING_PRIVATE_KEY` in GitHub Secrets, added SHA-pinned `.github/workflows/release.yml`, and published public Release `v1.0.0` via CI run `50920465321` (all 5 assets uploaded & SHA-256 verified against `SHA256SUMS.txt`). CI run `50912500480` passed all 4 jobs including `cargo audit`, `Gitleaks`, and `CodeQL`. |
